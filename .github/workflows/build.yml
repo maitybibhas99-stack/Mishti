@@ -4,8 +4,6 @@ name: Mishti Android Build
 on:
   push:
     branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
@@ -20,29 +18,51 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Extract Mishti Project
+        shell: bash
+        run: |
+          set -e
+
+          ZIP_FILE="mishti_v122_advanced_architecture.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: $ZIP_FILE not found!"
+            exit 1
+          fi
+
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+
+          echo "Extracted project:"
+          find source -maxdepth 3 -type f | head -100
+
       - name: Locate Android Project
         id: locate
         shell: bash
         run: |
           set -e
 
-          GRADLEW_PATH=$(find . -type f -name gradlew \
+          PROJECT_FILE=$(find source -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
             -not -path '*/.gradle/*' | head -n 1)
 
-          if [ -z "$GRADLEW_PATH" ]; then
-            echo "ERROR: gradlew not found!"
-            echo "Repository structure:"
-            find . -maxdepth 3 -type f | head -200
+          if [ -z "$PROJECT_FILE" ]; then
+            PROJECT_FILE=$(find source -type f \
+              \( -name build.gradle -o -name build.gradle.kts \) \
+              -not -path '*/.gradle/*' | head -n 1)
+          fi
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: Gradle project files not found."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLEW_PATH")
-          PROJECT_DIR=${PROJECT_DIR#./}
-
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Found Gradle project: $PROJECT_DIR"
 
-      - name: Setup Java 17
+          echo "Project directory: $PROJECT_DIR"
+
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -50,21 +70,27 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-      - name: Build Debug APK
+      - name: Build APK
         shell: bash
         run: |
           set -e
           cd "${{ steps.locate.outputs.project_dir }}"
 
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
 
-      - name: Upload APK
-        if: success()
+      - name: Upload Mishti APK
         uses: actions/upload-artifact@v4
         with:
           name: Mishti-Debug-APK
-          path: '**/build/outputs/apk/**/*.apk'
+          path: source/**/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
+          
